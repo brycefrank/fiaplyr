@@ -321,6 +321,38 @@ setMethod(
   resolved_targets
 }
 
+# Run the shared post-stratification rollup for plot-level aggregates.
+.ps_run_pipeline <- function(plot_data, handler, resolved_targets, output) {
+  strata_data <- .ps_join_strata(plot_data, handler)
+  strata_stats <- .ps_strata_stats(strata_data, resolved_targets)
+  eu_stats <- .ps_eu_stats(strata_stats, resolved_targets)
+  .ps_pop_stats(eu_stats, handler, resolved_targets, output)
+}
+
+# Normalize target_quos for tree and tree_history estimation.
+.prepare_estimation_target_quos <- function(
+  targets,
+  target_names = NULL,
+  target_quos = NULL,
+  default_empty_to_count = FALSE
+) {
+  if (is.null(target_quos)) {
+    target_quos <- rlang::syms(targets)
+    if (!is.null(target_names)) {
+      names(target_quos) <- target_names
+    }
+  } else if (
+    default_empty_to_count &&
+      is.list(target_quos) &&
+      length(target_quos) == 0
+  ) {
+    # An empty tree helper requests the implicit tree-count target.
+    target_quos <- list(rlang::quo(1))
+    names(target_quos) <- "tree_count"
+  }
+  target_quos
+}
+
 # Run the full post-stratification pipeline for the given handler.
 # The handler's pipeline domains determine grouping.
 .run_tree_estimation <- function(
@@ -330,34 +362,24 @@ setMethod(
   target_quos = NULL,
   output = "mean"
 ) {
-  estimation_target_quos <- target_quos
-  if (is.null(estimation_target_quos)) {
-    estimation_target_quos <- rlang::syms(targets)
-    if (!is.null(target_names)) {
-      names(estimation_target_quos) <- target_names
-    }
-  } else if (is.list(estimation_target_quos) && length(estimation_target_quos) == 0) {
-    # An empty tree helper requests the implicit tree-count target.
-    estimation_target_quos <- list(rlang::quo(1))
-    names(estimation_target_quos) <- "tree_count"
-  }
-
+  estimation_target_quos <- .prepare_estimation_target_quos(
+    targets,
+    target_names,
+    target_quos,
+    default_empty_to_count = TRUE
+  )
   resolved_targets <- .resolve_estimation_targets(
     targets,
     target_names,
     target_quos = estimation_target_quos
   )
-
   plot_data <- .make_tree_aggregates(
     handler,
     !!!estimation_target_quos,
     adjusted = TRUE,
     sparse = TRUE
   )
-  strata_data <- .ps_join_strata(plot_data, handler)
-  strata_stats <- .ps_strata_stats(strata_data, resolved_targets)
-  eu_stats <- .ps_eu_stats(strata_stats, resolved_targets)
-  .ps_pop_stats(eu_stats, handler, resolved_targets, output)
+  .ps_run_pipeline(plot_data, handler, resolved_targets, output)
 }
 
 .run_tree_history_estimation <- function(
@@ -367,30 +389,23 @@ setMethod(
   target_quos = NULL,
   output = "mean"
 ) {
-  agg_targets <- target_quos
-  if (is.null(agg_targets)) {
-    agg_targets <- rlang::syms(targets)
-    if (!is.null(target_names)) {
-      names(agg_targets) <- target_names
-    }
-  }
-
+  agg_targets <- .prepare_estimation_target_quos(
+    targets,
+    target_names,
+    target_quos
+  )
   resolved_targets <- .resolve_estimation_targets(
     targets,
     target_names,
     target_quos
   )
-
   plot_data <- .make_tree_history_aggregates(
     handler,
     !!!agg_targets,
     adjusted = TRUE,
     sparse = TRUE
   )
-  strata_data <- .ps_join_strata(plot_data, handler)
-  strata_stats <- .ps_strata_stats(strata_data, resolved_targets)
-  eu_stats <- .ps_eu_stats(strata_stats, resolved_targets)
-  .ps_pop_stats(eu_stats, handler, resolved_targets, output)
+  .ps_run_pipeline(plot_data, handler, resolved_targets, output)
 }
 
 .run_cond_estimation <- function(
@@ -410,10 +425,7 @@ setMethod(
     cond_target <- "prop"
   }
 
-  strata_data <- .ps_join_strata(plot_data, handler)
-  strata_stats <- .ps_strata_stats(strata_data, cond_target)
-  eu_stats <- .ps_eu_stats(strata_stats, cond_target)
-  .ps_pop_stats(eu_stats, handler, cond_target, output)
+  .ps_run_pipeline(plot_data, handler, cond_target, output)
 }
 
 .run_dwm_estimation <- function(handler, targets, output = "mean") {
@@ -424,10 +436,44 @@ setMethod(
     adjusted = TRUE,
     sparse = TRUE
   )
-  strata_data <- .ps_join_strata(plot_data, handler)
-  strata_stats <- .ps_strata_stats(strata_data, resolved_targets)
-  eu_stats <- .ps_eu_stats(strata_stats, resolved_targets)
-  .ps_pop_stats(eu_stats, handler, resolved_targets, output)
+  .ps_run_pipeline(plot_data, handler, resolved_targets, output)
+}
+
+# Shared marginalization driver across one or more domain scopes.
+.estimate_with_margins <- function(handler, scopes, margins, run_fn) {
+  if (!margins) {
+    return(run_fn(handler))
+  }
+
+  full_counts <- vapply(
+    scopes,
+    function(scope) length(.pipeline_domains(handler, scope)),
+    integer(1)
+  )
+  subsets <- lapply(
+    scopes,
+    function(scope) .all_subsets(.pipeline_domains(handler, scope))
+  )
+  grid <- expand.grid(
+    lapply(subsets, seq_along),
+    KEEP.OUT.ATTRS = FALSE,
+    stringsAsFactors = FALSE
+  )
+
+  results <- lapply(seq_len(nrow(grid)), function(row_idx) {
+    h <- handler
+    sel_lengths <- integer(length(scopes))
+    for (i in seq_along(scopes)) {
+      dom <- subsets[[i]][[grid[row_idx, i]]]
+      h <- .pipeline_update(h, scopes[[i]], "domain", dom, "replace")
+      sel_lengths[[i]] <- length(dom)
+    }
+    is_marginal <- !identical(sel_lengths, unname(full_counts))
+    run_fn(h) %>%
+      dplyr::mutate(is_marginal = !!is_marginal)
+  })
+
+  .lazy_bind_rows(results)
 }
 
 # Internal helper for DWM estimation
@@ -437,44 +483,12 @@ setMethod(
   output = "mean",
   margins = FALSE
 ) {
-  if (!margins) {
-    return(.run_dwm_estimation(object@handler, targets, output = output))
-  }
-
-  scopes <- c("plot", "cond", "dwm")
-  full_counts <- vapply(
-    scopes,
-    function(scope) length(.pipeline_domains(object@handler, scope)),
-    integer(1)
+  .estimate_with_margins(
+    object@handler,
+    scopes = c("plot", "cond", "dwm"),
+    margins = margins,
+    run_fn = function(h) .run_dwm_estimation(h, targets, output = output)
   )
-  subsets <- lapply(
-    scopes,
-    function(scope) .all_subsets(.pipeline_domains(object@handler, scope))
-  )
-
-  results <- list()
-  for (p in subsets[[1]]) {
-    for (c in subsets[[2]]) {
-      for (d in subsets[[3]]) {
-        handler <- object@handler
-        handler <- .pipeline_update(handler, "plot", "domain", p, "replace")
-        handler <- .pipeline_update(handler, "cond", "domain", c, "replace")
-        handler <- .pipeline_update(handler, "dwm", "domain", d, "replace")
-        is_marginal <- !identical(
-          c(length(p), length(c), length(d)),
-          unname(full_counts)
-        )
-        results[[length(results) + 1]] <- .run_dwm_estimation(
-          handler,
-          targets,
-          output = output
-        ) %>%
-          dplyr::mutate(is_marginal = !!is_marginal)
-      }
-    }
-  }
-
-  .lazy_bind_rows(results)
 }
 
 # Internal helper for condition estimation
@@ -485,34 +499,19 @@ setMethod(
   output = "mean",
   margins = FALSE
 ) {
-  cond_target_names <- target_names
-  if (length(targets) == 0) {
-    cond_target_names <- character(0)
-  }
-
-  if (!margins) {
-    return(.run_cond_estimation(
-      object@handler,
-      target_names = cond_target_names,
-      output = output
-    ))
-  }
-
-  n_full <- length(.pipeline_domains(object@handler, "cond"))
-  # Iterate over every subset of the active cond domains (includes grand total).
-  cond_subsets <- .all_subsets(.pipeline_domains(object@handler, "cond"))
-  results <- lapply(cond_subsets, function(dom) {
-    h <- object@handler
-    h <- .pipeline_update(h, "cond", "domain", dom, "replace")
-    is_marg <- length(dom) < n_full
-    .run_cond_estimation(
-      h,
-      target_names = cond_target_names,
-      output = output
-    ) %>%
-      dplyr::mutate(is_marginal = !!is_marg)
-  })
-  .lazy_bind_rows(results)
+  cond_target_names <- if (length(targets) == 0) character(0) else target_names
+  .estimate_with_margins(
+    object@handler,
+    scopes = "cond",
+    margins = margins,
+    run_fn = function(h) {
+      .run_cond_estimation(
+        h,
+        target_names = cond_target_names,
+        output = output
+      )
+    }
+  )
 }
 
 # Internal helper for tree estimation
@@ -524,43 +523,20 @@ setMethod(
   output = "mean",
   margins = FALSE
 ) {
-  if (!margins) {
-    return(.run_tree_estimation(
-      object@handler,
-      targets,
-      target_names = target_names,
-      target_quos = target_quos,
-      output = output
-    ))
-  }
-
-  n_full_tree <- length(.pipeline_domains(object@handler, "tree"))
-  n_full_cond <- length(.pipeline_domains(object@handler, "cond"))
-
-  # Iterate over every (tree_domain_subset, cond_domain_subset) combination.
-  # bind_rows fills dropped domain columns with NA, which signals "all values".
-  tree_subsets <- .all_subsets(.pipeline_domains(object@handler, "tree"))
-  cond_subsets <- .all_subsets(.pipeline_domains(object@handler, "cond"))
-
-  results <- list()
-  for (t in tree_subsets) {
-    for (c in cond_subsets) {
-      h <- object@handler
-      h <- .pipeline_update(h, "tree", "domain", t, "replace")
-      h <- .pipeline_update(h, "cond", "domain", c, "replace")
-      is_marg <- !(length(t) == n_full_tree && length(c) == n_full_cond)
-      res <- .run_tree_estimation(
+  .estimate_with_margins(
+    object@handler,
+    scopes = c("tree", "cond"),
+    margins = margins,
+    run_fn = function(h) {
+      .run_tree_estimation(
         h,
         targets,
         target_names = target_names,
         target_quos = target_quos,
         output = output
-      ) %>%
-        dplyr::mutate(is_marginal = !!is_marg)
-      results[[length(results) + 1]] <- res
+      )
     }
-  }
-  .lazy_bind_rows(results)
+  )
 }
 
 # Internal helper for tree history estimation
@@ -572,41 +548,18 @@ setMethod(
   output = "mean",
   margins = FALSE
 ) {
-  if (!margins) {
-    return(.run_tree_history_estimation(
-      object@handler,
-      targets,
-      target_names = target_names,
-      target_quos = target_quos,
-      output = output
-    ))
-  }
-
-  n_full_cond <- length(.pipeline_domains(object@handler, "cond"))
-  n_full_tree_history <- length(.pipeline_domains(object@handler, "tree_history"))
-
-  cond_subsets <- .all_subsets(.pipeline_domains(object@handler, "cond"))
-  tree_history_subsets <- .all_subsets(.pipeline_domains(object@handler, "tree_history"))
-
-  results <- list()
-  for (c in cond_subsets) {
-    for (th in tree_history_subsets) {
-      h <- object@handler
-      h <- .pipeline_update(h, "cond", "domain", c, "replace")
-      h <- .pipeline_update(h, "tree_history", "domain", th, "replace")
-      is_marg <- !(length(c) == n_full_cond &&
-        length(th) == n_full_tree_history)
-      res <- .run_tree_history_estimation(
+  .estimate_with_margins(
+    object@handler,
+    scopes = c("cond", "tree_history"),
+    margins = margins,
+    run_fn = function(h) {
+      .run_tree_history_estimation(
         h,
         targets,
         target_names = target_names,
         target_quos = target_quos,
         output = output
-      ) %>%
-        dplyr::mutate(is_marginal = !!is_marg)
-      results[[length(results) + 1]] <- res
+      )
     }
-  }
-
-  .lazy_bind_rows(results)
+  )
 }

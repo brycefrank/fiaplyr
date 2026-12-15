@@ -136,29 +136,11 @@ setGeneric(
   }
 }
 
-#' @describeIn coordinates Retrieve plot coordinates for an EvalHandler
+#' @describeIn coordinates Retrieve plot coordinates for a handler
 #' @export
 setMethod(
   "coordinates",
-  "EvalHandler",
-  function(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...) {
-    .coordinates_check_args(lon, lat, as_sf)
-
-    out <- .coordinates_from_query(.build_plot_data(handler), lon, lat)
-
-    if (as_sf) {
-      out <- .as_sf_coordinates(out, lon, lat, crs)
-    }
-
-    out
-  }
-)
-
-#' @describeIn coordinates Retrieve plot coordinates for a WindowHandler
-#' @export
-setMethod(
-  "coordinates",
-  "WindowHandler",
+  "BaseHandler",
   function(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...) {
     .coordinates_check_args(lon, lat, as_sf)
 

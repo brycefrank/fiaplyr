@@ -488,38 +488,24 @@ setMethod(
 #' Aggregate plot-level data for one side of the ratio
 #' @noRd
 .psr_aggregate <- function(handler, parsed) {
-  if (parsed$slot == "tree") {
-    if (
-      length(parsed$targets) == 0 ||
-        (length(parsed$targets) == 1 && parsed$targets == "1")
-    ) {
-      .make_tree_aggregates(handler, adjusted = TRUE, sparse = TRUE)
+  if (parsed$slot %in% c("tree", "tree_history")) {
+    agg_fn <- if (parsed$slot == "tree") {
+      .make_tree_aggregates
     } else {
-      target_quos <- parsed$quosures
-      if (is.null(target_quos)) {
-        target_quos <- rlang::syms(parsed$targets)
-      }
-      names(target_quos) <- parsed$target_names
-      .make_tree_aggregates(
-        handler,
-        !!!target_quos,
-        adjusted = TRUE,
-        sparse = TRUE
-      )
+      .make_tree_history_aggregates
     }
-  } else if (parsed$slot == "tree_history") {
     if (
       length(parsed$targets) == 0 ||
         (length(parsed$targets) == 1 && parsed$targets == "1")
     ) {
-      .make_tree_history_aggregates(handler, adjusted = TRUE, sparse = TRUE)
+      agg_fn(handler, adjusted = TRUE, sparse = TRUE)
     } else {
       target_quos <- parsed$quosures
       if (is.null(target_quos)) {
         target_quos <- rlang::syms(parsed$targets)
       }
       names(target_quos) <- parsed$target_names
-      .make_tree_history_aggregates(
+      agg_fn(
         handler,
         !!!target_quos,
         adjusted = TRUE,
@@ -621,13 +607,4 @@ setMethod(
   )
 
   dplyr::inner_join(stats_num_suf, stats_den_suf, by = join_keys, keep = TRUE)
-}
-
-#' Run one side through the full post-stratification pipeline
-#' @noRd
-.psr_pop_estimate <- function(agg_data, handler, targets) {
-  strata_data <- .ps_join_strata(agg_data, handler)
-  strata_means <- .ps_strata_means(strata_data, targets)
-  eu_data <- .ps_eu_estimates(strata_means, targets)
-  .ps_pop_estimates(eu_data, handler, targets)
 }

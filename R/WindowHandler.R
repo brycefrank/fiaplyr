@@ -6,19 +6,13 @@
 #' window geometry (or bounding box), optionally restricted by state/county and
 #' inventory year.
 #'
-#' @slot tables A list of lazy queries for the tables.
-#' @slot pipeline Pending operations grouped by target table and operation.
 #' @slot window A list describing the spatial/temporal window that was applied.
-#' @slot spec The AnalysisSpec used to build the analysis tables.
 #' @export
 setClass(
   "WindowHandler",
   contains = "BaseHandler",
   slots = list(
-    tables = "list",
-    pipeline = "list",
-    window = "list",
-    spec = "AnalysisSpec"
+    window = "list"
   )
 )
 

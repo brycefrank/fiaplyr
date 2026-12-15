@@ -85,19 +85,5 @@ setMethod("aggregate_data", "DWMAnalysis", function(spec, handler, ...) {
 
 #' @noRd
 setMethod("spec_summary_fields", "DWMAnalysis", function(spec, handler) {
-  plot_stats <- handler@tables$plot %>%
-    dplyr::summarise(
-      min_invyr = min(INVYR, na.rm = TRUE),
-      max_invyr = max(INVYR, na.rm = TRUE),
-      min_meas = min(MEASYEAR, na.rm = TRUE),
-      max_meas = max(MEASYEAR, na.rm = TRUE)
-    ) %>%
-    dplyr::collect()
-
-  list(
-    min_invyr = plot_stats$min_invyr,
-    max_invyr = plot_stats$max_invyr,
-    min_meas = plot_stats$min_meas,
-    max_meas = plot_stats$max_meas
-  )
+  .plot_year_summary_fields(handler)
 })

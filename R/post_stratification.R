@@ -18,90 +18,6 @@
     dplyr::inner_join(strata_summary, by = "STRATUM_CN")
 }
 
-#' Compute stratum means for target variables
-#'
-#' Groups by strata and domain variables, then computes the mean of each
-#' target variable within each stratum as sum(x) / n_h.
-#'
-#' @param strata_data Data joined to strata (output of .ps_join_strata).
-#' @param targets Character vector of target column names to aggregate.
-#' @return A lazy query with stratum-level means.
-#' @noRd
-.ps_strata_means <- function(strata_data, targets) {
-  all_cols <- colnames(strata_data)
-  domain_vars <- setdiff(all_cols, c(.plot_keys, .strat_keys, targets))
-
-  strata_data %>%
-    dplyr::group_by(
-      dplyr::across(
-        dplyr::all_of(c(
-          "ESTN_UNIT_CN",
-          "STRATUM_CN",
-          "w_h",
-          "n_h",
-          "n",
-          domain_vars
-        ))
-      )
-    ) %>%
-    dplyr::summarise(
-      dplyr::across(dplyr::all_of(targets), ~ sum(.x, na.rm = TRUE) / n_h)
-    ) %>%
-    dplyr::ungroup()
-}
-
-#' Roll up stratum means to estimation unit level
-#'
-#' Weighted sum of stratum means by w_h within each estimation unit.
-#'
-#' @param strata_means Stratum-level means (output of .ps_strata_means).
-#' @param targets Character vector of target column names.
-#' @return A lazy query with estimation-unit-level estimates.
-#' @noRd
-.ps_eu_estimates <- function(strata_means, targets) {
-  all_cols <- colnames(strata_means)
-  domain_vars <- setdiff(all_cols, c(.strat_keys, targets))
-
-  strata_means %>%
-    dplyr::group_by(dplyr::across(dplyr::all_of(c(
-      "ESTN_UNIT_CN",
-      domain_vars
-    )))) %>%
-    dplyr::summarise(
-      dplyr::across(dplyr::all_of(targets), ~ sum(w_h * .x, na.rm = TRUE))
-    ) %>%
-    dplyr::ungroup()
-}
-
-#' Roll up estimation unit estimates to population total
-#'
-#' Computes estimation unit weights (w_eu) and takes the weighted sum
-#' across estimation units.
-#'
-#' @param eu_data Estimation-unit-level data (output of .ps_eu_estimates).
-#' @param handler A EvalHandler object.
-#' @param targets Character vector of target column names.
-#' @return A lazy query with population-level estimates.
-#' @noRd
-.ps_pop_estimates <- function(eu_data, handler, targets) {
-  eu_weights <- handler@tables$pop_estn_unit %>%
-    dplyr::mutate(
-      w_eu = as.numeric(P1PNTCNT_EU) / sum(P1PNTCNT_EU, na.rm = TRUE)
-    ) %>%
-    dplyr::select(CN, w_eu)
-
-  all_cols <- colnames(eu_data)
-  domain_vars <- setdiff(all_cols, c("ESTN_UNIT_CN", targets))
-
-  eu_data %>%
-    dplyr::left_join(eu_weights, by = c("ESTN_UNIT_CN" = "CN")) %>%
-    dplyr::group_by(dplyr::across(dplyr::all_of(domain_vars))) %>%
-    dplyr::summarise(
-      dplyr::across(dplyr::all_of(targets), ~ sum(.x * w_eu, na.rm = TRUE))
-    ) %>%
-    dplyr::ungroup()
-}
-
 # --- Variance-aware pipeline functions (PostStratifiedEstimator) ---
 
 #' Compute stratum means and variances for target variables
@@ -191,6 +107,17 @@
 #' Computes EU weights and takes weighted sum for means and weighted-squared
 #' sum for variances (EUs are independent). Returns final estimate and SE.
 #'
+#' Compute estimation unit weights and areas
+#' @noRd
+.ps_eu_weights <- function(handler) {
+  handler@tables$pop_estn_unit %>%
+    dplyr::mutate(
+      w_eu = as.numeric(P1PNTCNT_EU) / sum(P1PNTCNT_EU, na.rm = TRUE),
+      eu_area = as.numeric(AREA_USED)
+    ) %>%
+    dplyr::select(CN, w_eu, eu_area)
+}
+
 #' @param eu_stats Estimation-unit-level stats (output of .ps_eu_stats).
 #' @param handler A EvalHandler object.
 #' @param targets Character vector of original target column names.
@@ -200,12 +127,7 @@
 .ps_pop_stats <- function(eu_stats, handler, targets, output = "mean") {
   output <- match.arg(output, c("mean", "total"))
 
-  eu_weights <- handler@tables$pop_estn_unit %>%
-    dplyr::mutate(
-      w_eu = as.numeric(P1PNTCNT_EU) / sum(P1PNTCNT_EU, na.rm = TRUE),
-      eu_area = as.numeric(AREA_USED)
-    ) %>%
-    dplyr::select(CN, w_eu, eu_area)
+  eu_weights <- .ps_eu_weights(handler)
 
   mean_targets <- paste0(targets, "_mean")
   var_targets <- paste0(targets, "_var")
@@ -369,10 +291,7 @@
 #' @return A lazy query with population-level covariances.
 #' @noRd
 .ps_pop_cov <- function(eu_cov, handler, cov_cols) {
-  eu_weights <- handler@tables$pop_estn_unit %>%
-    dplyr::mutate(
-      w_eu = as.numeric(P1PNTCNT_EU) / sum(P1PNTCNT_EU, na.rm = TRUE)
-    ) %>%
+  eu_weights <- .ps_eu_weights(handler) %>%
     dplyr::select(CN, w_eu)
 
   all_cols <- colnames(eu_cov)

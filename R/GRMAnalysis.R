@@ -293,13 +293,6 @@ setMethod(
         )
     }
 
-    component_rules <- spec@component_rules
-    if (length(component_rules) == 0) {
-      component_rules <- build_grm_component_rules(
-        spec@tree_basis,
-        spec@land_basis
-      )
-    }
     component_transition_expr <- .map_grm_component_transition_expr()
 
     tree_basis_filters <- get_tree_basis_filters(spec@tree_basis)

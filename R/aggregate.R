@@ -770,17 +770,14 @@
 #'
 #' @param object A EvalHandler object.
 #' @param ... Variables to aggregate (tidy-select supported)
-#' @param level The level to aggregate to. Can be "plot" or "subplot".
 #' @keywords internal
 .make_tree_aggregates <- function(
   object,
   ...,
   adjusted = FALSE,
-  level = "plot",
   sparse = FALSE
 ) {
-  res <- .build_tree_data(object)
-  res <- res %>%
+  res <- .build_tree_data(object) %>%
     dplyr::mutate(.expander_wt = TPA_UNADJ)
 
   if (adjusted) {
@@ -811,6 +808,85 @@
     res <- res %>% dplyr::mutate(.adj_factor = 1)
   }
 
+  .summarize_tpa_aggregates(
+    object = object,
+    res = res,
+    target_vars = dplyr::quos(...),
+    child_scope = "tree",
+    adjusted = adjusted,
+    sparse = sparse
+  )
+}
+
+#' Aggregate tree history data to plot or subplot levels.
+#'
+#' Reserved for GRM-specific aggregation of tree history records.
+#'
+#' @param object A EvalHandler object.
+#' @param ... Additional arguments.
+#' @param adjusted Logical. If TRUE, applies stratum subplot adjustment
+#'   factors based on GRM subtype code.
+#' @param sparse Logical. If TRUE, returns a sparse result.
+#' @keywords internal
+.make_tree_history_aggregates <- function(
+  object,
+  ...,
+  adjusted = FALSE,
+  sparse = FALSE
+) {
+  res <- .build_tree_history_data(object) %>%
+    dplyr::mutate(.expander_wt = TPA_UNADJ, .adj_factor = 1)
+
+  if (adjusted) {
+    subptype_adj_factors <- .get_subptype_adjustment_factors(object)
+
+    res <- res %>%
+      dplyr::left_join(
+        object@tables$pop_plot_stratum_assgn %>%
+          dplyr::select(PLT_CN, STRATUM_CN),
+        by = c("CN" = "PLT_CN")
+      ) %>%
+      dplyr::mutate(
+        ADJ_SUBPTYPE = dplyr::case_when(
+          SUBPTYP_GRM == 1 ~ "SUBP",
+          SUBPTYP_GRM == 2 ~ "MICR",
+          SUBPTYP_GRM == 3 ~ "MACR",
+          TRUE ~ NA_character_
+        )
+      ) %>%
+      dplyr::left_join(
+        subptype_adj_factors,
+        by = c("STRATUM_CN", "ADJ_SUBPTYPE" = "SUBPTYPE")
+      ) %>%
+      dplyr::mutate(
+        .expander_wt = dplyr::if_else(
+          is.na(.expander_wt),
+          NA_real_,
+          .expander_wt * dplyr::coalesce(ADJ_FACTOR, 0)
+        )
+      )
+  }
+
+  .summarize_tpa_aggregates(
+    object = object,
+    res = res,
+    target_vars = dplyr::quos(...),
+    child_scope = "tree_history",
+    adjusted = adjusted,
+    sparse = sparse
+  )
+}
+
+#' Shared plot-level aggregation for tree and tree_history scopes
+#' @keywords internal
+.summarize_tpa_aggregates <- function(
+  object,
+  res,
+  target_vars,
+  child_scope,
+  adjusted,
+  sparse
+) {
   plot_keys <- .plot_keys_raw
   plot_domains <- .resolve_partition_domains(
     .pipeline_domains(object, "plot"),
@@ -822,27 +898,17 @@
     "cond",
     colnames(res)
   )
-  tree_domains <- .resolve_partition_domains(
-    .pipeline_domains(object, "tree"),
-    "tree",
+  child_domains <- .resolve_partition_domains(
+    .pipeline_domains(object, child_scope),
+    child_scope,
     colnames(res)
   )
-
-  # Determine target variables for aggregation
-  target_vars <- dplyr::quos(...)
 
   if (.uses_default_expander_filter(target_vars)) {
     res <- res %>% dplyr::filter(!is.na(.expander_wt))
   }
 
-  # Check if "1" is in the targets (implicit stem density)
-  vars_as_strings <- vapply(target_vars, rlang::as_label, character(1))
-  if ("1" %in% vars_as_strings) {
-    res <- res %>% dplyr::mutate(`1` = 1)
-  }
-
-  # Group by PLOT keys and user defined domains
-  # Order: plot domains, cond domains, tree domains (hierarchical)
+  # Order: plot domains, cond domains, child domains (hierarchical)
   if (length(plot_domains) > 0) {
     res <- res %>% dplyr::group_by(!!!plot_domains)
   }
@@ -851,14 +917,12 @@
     res <- res %>% dplyr::group_by(!!!cond_domains, .add = TRUE)
   }
 
-  if (length(tree_domains) > 0) {
-    res <- res %>% dplyr::group_by(!!!tree_domains, .add = TRUE)
+  if (length(child_domains) > 0) {
+    res <- res %>% dplyr::group_by(!!!child_domains, .add = TRUE)
   }
 
-  # We also need to group by plot keys to ensure plot-level summary
   res <- .group_by_missing_vars(res, plot_keys)
 
-  # Perform the aggregation (summing)
   if (length(target_vars) == 0) {
     aggregated <- res %>%
       dplyr::summarise(
@@ -896,255 +960,58 @@
       dplyr::ungroup()
   }
 
-  # Identify Domain Variables
   all_groups <- dplyr::group_vars(res)
   domain_vars <- setdiff(all_groups, plot_keys)
 
-  # Use helper to build complete scaffold and merge
-  final_res <- .complete_scaffold(
+  .complete_scaffold(
     plot_qry = object@tables$plot,
     aggregated_qry = aggregated,
     plot_keys = plot_keys,
     domain_vars = domain_vars,
     sparse = sparse,
     zero_fill_vars = zero_fill_vars
-  )
-
-  final_res <- final_res %>%
+  ) %>%
     dplyr::rename(PLT_CN = CN)
-
-  return(final_res)
 }
 
-#' Aggregate tree history data to plot or subplot levels.
-#'
-#' Reserved for GRM-specific aggregation of tree history records.
-#'
-#' @param object A EvalHandler object.
-#' @param ... Additional arguments.
-#' @param adjusted Logical. If TRUE, applies stratum subplot adjustment
-#'   factors based on GRM subtype code.
-#' @param sparse Logical. If TRUE, returns a sparse result.
 #' @keywords internal
-.make_tree_history_aggregates <- function(
-  object,
-  ...,
-  adjusted = FALSE,
-  sparse = FALSE
-) {
-  res <- .build_tree_history_data(object)
-  res <- res %>%
-    dplyr::mutate(.expander_wt = TPA_UNADJ)
+.build_cond_child_data <- function(object, child_slot) {
+  res <- .build_plot_data(object) %>%
+    dplyr::inner_join(
+      object@tables$cond,
+      by = c("CN" = "PLT_CN"),
+      suffix = c("", ".cond")
+    ) %>%
+    dplyr::inner_join(
+      object@tables[[child_slot]],
+      by = c("CN" = "PLT_CN", "CONDID" = "CONDID"),
+      suffix = c("", paste0(".", child_slot))
+    )
 
-  if (adjusted) {
-    subptype_adj_factors <- .get_subptype_adjustment_factors(object)
-
+  if (!is.null(object@tables$ref_species)) {
     res <- res %>%
       dplyr::left_join(
-        object@tables$pop_plot_stratum_assgn %>%
-          dplyr::select(PLT_CN, STRATUM_CN),
-        by = c("CN" = "PLT_CN")
-      ) %>%
-      dplyr::mutate(
-        ADJ_SUBPTYPE = dplyr::case_when(
-          SUBPTYP_GRM == 1 ~ "SUBP",
-          SUBPTYP_GRM == 2 ~ "MICR",
-          SUBPTYP_GRM == 3 ~ "MACR",
-          TRUE ~ NA_character_
-        )
-      ) %>%
-      dplyr::left_join(
-        subptype_adj_factors,
-        by = c("STRATUM_CN", "ADJ_SUBPTYPE" = "SUBPTYPE")
-      ) %>%
-      dplyr::mutate(
-        .expander_wt = dplyr::if_else(
-          is.na(.expander_wt),
-          NA_real_,
-          .expander_wt * dplyr::coalesce(ADJ_FACTOR, 0)
-        )
+        object@tables$ref_species,
+        by = "SPCD",
+        suffix = c("", ".ref")
       )
-  }
-
-  plot_keys <- .plot_keys_raw
-  plot_domains <- .resolve_partition_domains(
-    .pipeline_domains(object, "plot"),
-    "plot",
-    colnames(res)
-  )
-  cond_domains <- .resolve_partition_domains(
-    .pipeline_domains(object, "cond"),
-    "cond",
-    colnames(res)
-  )
-  tree_history_domains <- .resolve_partition_domains(
-    .pipeline_domains(object, "tree_history"),
-    "tree_history",
-    colnames(res)
-  )
-
-  # Determine target variables for aggregation
-  target_vars <- dplyr::quos(...)
-
-  if (.uses_default_expander_filter(target_vars)) {
-    res <- res %>% dplyr::filter(!is.na(.expander_wt))
-  }
-
-  # Check if "1" is in the targets (implicit stem density)
-  vars_as_strings <- vapply(target_vars, rlang::as_label, character(1))
-  if ("1" %in% vars_as_strings) {
-    res <- res %>% dplyr::mutate(`1` = 1)
-  }
-
-  # Group by PLOT keys and user defined domains
-  # Order: plot domains, cond domains, tree_history domains (hierarchical)
-  if (length(plot_domains) > 0) {
-    res <- res %>% dplyr::group_by(!!!plot_domains)
-  }
-
-  if (length(cond_domains) > 0) {
-    res <- res %>% dplyr::group_by(!!!cond_domains, .add = TRUE)
-  }
-
-  if (length(tree_history_domains) > 0) {
-    res <- res %>% dplyr::group_by(!!!tree_history_domains, .add = TRUE)
-  }
-
-  # We also need to group by plot keys to ensure plot-level summary
-  res <- .group_by_missing_vars(res, plot_keys)
-
-  # Perform the aggregation (summing)
-  if (length(target_vars) == 0) {
-    aggregated <- res %>%
-      dplyr::summarise(
-        tree_count = sum(.expander_wt, na.rm = TRUE)
-      ) %>%
-      dplyr::ungroup()
-    zero_fill_vars <- "tree_count"
   } else {
-    resolved_names <- .resolve_tree_target_names(target_vars)
-    zero_fill_vars <- character(0)
-
-    agg_exprs <- purrr::map(seq_along(target_vars), function(i) {
-      var_quo <- target_vars[[i]]
-      expr <- rlang::quo_get_expr(var_quo)
-      if (is.numeric(expr) && length(expr) == 1 && !is.na(expr) && expr == 1) {
-        zero_fill_vars <<- c(zero_fill_vars, resolved_names[[i]])
-        rlang::expr(sum(.expander_wt, na.rm = TRUE))
-      } else if (rlang::is_symbol(expr)) {
-        zero_fill_vars <<- c(zero_fill_vars, resolved_names[[i]])
-        rlang::expr(sum(.expander_wt * (!!var_quo), na.rm = TRUE))
-      } else {
-        evaluated <- .eval_as_target(var_quo)
-        if (inherits(evaluated, "fiaplyr_target")) {
-          zero_fill_vars <<- c(zero_fill_vars, resolved_names[[i]])
-          agg_expr(evaluated, adjusted = adjusted)
-        } else {
-          expr
-        }
-      }
-    })
-    names(agg_exprs) <- resolved_names
-
-    aggregated <- res %>%
-      dplyr::summarise(!!!agg_exprs) %>%
-      dplyr::ungroup()
+    warning(
+      "REF_SPECIES table not available; continuing without species reference columns.",
+      call. = FALSE
+    )
   }
 
-  # Identify Domain Variables
-  all_groups <- dplyr::group_vars(res)
-  domain_vars <- setdiff(all_groups, plot_keys)
-
-  # Use helper to build complete scaffold and merge
-  final_res <- .complete_scaffold(
-    plot_qry = object@tables$plot,
-    aggregated_qry = aggregated,
-    plot_keys = plot_keys,
-    domain_vars = domain_vars,
-    sparse = sparse,
-    zero_fill_vars = zero_fill_vars
-  )
-
-  final_res <- final_res %>%
-    dplyr::rename(PLT_CN = CN)
-
-  return(final_res)
+  res <- .apply_level_pipeline(res, object, "cond")
+  .apply_level_pipeline(res, object, child_slot)
 }
 
 #' @keywords internal
 .build_tree_data <- function(object) {
-  # Start from prepared plot data (includes plot mutations/filters)
-  res <- .build_plot_data(object)
-
-  # Join to condition table, then tree table
-  res <- res %>%
-    dplyr::inner_join(
-      object@tables$cond,
-      by = c("CN" = "PLT_CN"),
-      suffix = c("", ".cond")
-    ) %>%
-    dplyr::inner_join(
-      object@tables$tree,
-      by = c("CN" = "PLT_CN", "CONDID" = "CONDID"),
-      suffix = c("", ".tree")
-    )
-
-  # Join to reference species table if available
-  if (!is.null(object@tables$ref_species)) {
-    res <- res %>%
-      dplyr::left_join(
-        object@tables$ref_species,
-        by = "SPCD",
-        suffix = c("", ".ref")
-      )
-  } else {
-    warning(
-      "REF_SPECIES table not available; continuing without species reference columns.",
-      call. = FALSE
-    )
-  }
-
-  res <- .apply_level_pipeline(res, object, "cond")
-  res <- .apply_level_pipeline(res, object, "tree")
-
-  return(res)
+  .build_cond_child_data(object, "tree")
 }
 
 #' @keywords internal
 .build_tree_history_data <- function(object) {
-  # Start from prepared plot data (includes plot mutations/filters)
-  res <- .build_plot_data(object)
-
-  # Join to condition table, then tree_history table
-  res <- res %>%
-    dplyr::inner_join(
-      object@tables$cond,
-      by = c("CN" = "PLT_CN"),
-      suffix = c("", ".cond")
-    ) %>%
-    dplyr::inner_join(
-      object@tables$tree_history,
-      by = c("CN" = "PLT_CN", "CONDID" = "CONDID"),
-      suffix = c("", ".tree_history")
-    )
-
-  # Join to reference species table if available
-  if (!is.null(object@tables$ref_species)) {
-    res <- res %>%
-      dplyr::left_join(
-        object@tables$ref_species,
-        by = "SPCD",
-        suffix = c("", ".ref")
-      )
-  } else {
-    warning(
-      "REF_SPECIES table not available; continuing without species reference columns.",
-      call. = FALSE
-    )
-  }
-
-  res <- .apply_level_pipeline(res, object, "cond")
-  res <- .apply_level_pipeline(res, object, "tree_history")
-
-  return(res)
+  .build_cond_child_data(object, "tree_history")
 }
