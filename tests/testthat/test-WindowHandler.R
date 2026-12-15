@@ -248,3 +248,28 @@ test_that("window_handler() does not support estimate()", {
     "estimation is not yet supported for `WindowHandler`"
   )
 })
+
+test_that("window_handler() skips plots with NA coordinates during geometry intersection", {
+  skip_if_not_installed("sf")
+  con <- setup_status_test_db()
+
+  DBI::dbExecute(con, "ALTER TABLE PLOT ADD COLUMN LON DOUBLE")
+  DBI::dbExecute(con, "ALTER TABLE PLOT ADD COLUMN LAT DOUBLE")
+  DBI::dbExecute(con, "UPDATE PLOT SET LON = -72.5, LAT = 43.5 WHERE CN = 101")
+  DBI::dbExecute(con, "UPDATE PLOT SET LON = -75.0, LAT = 40.0 WHERE CN = 102")
+  # Remaining plots retain NA coordinates
+
+  win <- sf::st_sf(
+    geometry = sf::st_sfc(
+      sf::st_polygon(list(rbind(
+        c(-73.0, 43.0), c(-73.0, 44.0), c(-72.0, 44.0),
+        c(-72.0, 43.0), c(-73.0, 43.0)
+      ))),
+      crs = 4269
+    )
+  )
+
+  wh <- window_handler(con, geometry = win)
+  coords <- wh |> coordinates()
+  expect_equal(coords$CN, 101)
+})

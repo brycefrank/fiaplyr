@@ -5,20 +5,12 @@
 \title{Aggregate tree data to plot or subplot levels. This provides an unadjusted
 density for the plot.}
 \usage{
-.make_tree_aggregates(
-  object,
-  ...,
-  adjusted = FALSE,
-  level = "plot",
-  sparse = FALSE
-)
+.make_tree_aggregates(object, ..., adjusted = FALSE, sparse = FALSE)
 }
 \arguments{
 \item{object}{A EvalHandler object.}
 
 \item{...}{Variables to aggregate (tidy-select supported)}
-
-\item{level}{The level to aggregate to. Can be "plot" or "subplot".}
 }
 \description{
 Aggregate tree data to plot or subplot levels. This provides an unadjusted

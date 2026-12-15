@@ -2,15 +2,12 @@
 % Please edit documentation in R/coordinates.R
 \name{coordinates}
 \alias{coordinates}
-\alias{coordinates,EvalHandler-method}
-\alias{coordinates,WindowHandler-method}
+\alias{coordinates,BaseHandler-method}
 \title{Retrieve Plot Coordinates}
 \usage{
 coordinates(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...)
 
-\S4method{coordinates}{EvalHandler}(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...)
-
-\S4method{coordinates}{WindowHandler}(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...)
+\S4method{coordinates}{BaseHandler}(handler, lon = "LON", lat = "LAT", as_sf = FALSE, crs = 4269, ...)
 }
 \arguments{
 \item{handler}{A handler object (\link[=EvalHandler-class]{EvalHandler} or
@@ -56,9 +53,7 @@ retrieved, so the result reflects the current state of the handler.
 }
 \section{Functions}{
 \itemize{
-\item \code{coordinates(EvalHandler)}: Retrieve plot coordinates for an EvalHandler
-
-\item \code{coordinates(WindowHandler)}: Retrieve plot coordinates for a WindowHandler
+\item \code{coordinates(BaseHandler)}: Retrieve plot coordinates for a handler
 
 }}
 \examples{

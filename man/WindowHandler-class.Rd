@@ -14,12 +14,6 @@ inventory year.
 \section{Slots}{
 
 \describe{
-\item{\code{tables}}{A list of lazy queries for the tables.}
-
-\item{\code{pipeline}}{Pending operations grouped by target table and operation.}
-
 \item{\code{window}}{A list describing the spatial/temporal window that was applied.}
-
-\item{\code{spec}}{The AnalysisSpec used to build the analysis tables.}
 }}
 

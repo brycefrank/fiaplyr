@@ -182,12 +182,17 @@ window_handler <- function(
     window_spec$crs <- resolved_crs
 
     coords <- .coordinates_from_query(plot_qry, "LON", "LAT")
+    coords <- coords[!is.na(coords$LON) & !is.na(coords$LAT), , drop = FALSE]
 
-    pts <- sf::st_as_sf(coords, coords = c("LON", "LAT"), crs = 4269)
-    pts <- sf::st_transform(pts, crs = resolved_crs)
+    if (nrow(coords) == 0) {
+      matched_cn <- coords$CN
+    } else {
+      pts <- sf::st_as_sf(coords, coords = c("LON", "LAT"), crs = 4269)
+      pts <- sf::st_transform(pts, crs = resolved_crs)
 
-    keep <- lengths(sf::st_intersects(pts, geom, sparse = TRUE)) > 0
-    matched_cn <- coords$CN[keep]
+      keep <- lengths(sf::st_intersects(pts, geom, sparse = TRUE)) > 0
+      matched_cn <- coords$CN[keep]
+    }
 
     plot_qry <- plot_qry %>%
       dplyr::filter(CN %in% !!matched_cn)
@@ -268,7 +273,7 @@ window_handler <- function(
   )
 }
 
-#' @noRd
+#' @describeIn estimate Estimation is not yet supported for WindowHandler
 setMethod(
   "estimate",
   signature(object = "WindowHandler", estimator = "missing"),
@@ -277,7 +282,7 @@ setMethod(
   }
 )
 
-#' @noRd
+#' @describeIn estimate Estimation is not yet supported for WindowHandler
 setMethod(
   "estimate",
   signature(object = "WindowHandler", estimator = "ANY"),

@@ -257,3 +257,41 @@ test_that("PostStratifiedRatioEstimator can append numerator and denominator com
     res_components$estimate_n / res_components$estimate_d
   )
 })
+
+test_that(".ps_strata_cov uses full marginal sums on sparse disjoint plots", {
+  # Stratum with n_h = 4:
+  #   Plot 1: y_n = 10, y_d = 0 (only in numerator)
+  #   Plot 2: y_n = 0,  y_d = 10 (only in denominator)
+  #   Plot 3: y_n = 2,  y_d = 4  (in both)
+  #   Plot 4: y_n = 0,  y_d = 0  (in neither)
+  # Exact: sum(y_n * y_d) = 8, sum(y_n) = 12, sum(y_d) = 14
+  # cov_h = (8 - 12 * 14 / 4) / (4 * 3) = (8 - 42) / 12 = -34 / 12
+  strata_num <- tibble::tibble(
+    PLT_CN = c(1, 3),
+    ESTN_UNIT_CN = c(10, 10),
+    STRATUM_CN = c(100, 100),
+    w_h = c(1, 1),
+    n_h = c(4, 4),
+    n = c(4, 4),
+    y_n = c(10, 2)
+  )
+  strata_den <- tibble::tibble(
+    PLT_CN = c(2, 3),
+    ESTN_UNIT_CN = c(10, 10),
+    STRATUM_CN = c(100, 100),
+    w_h = c(1, 1),
+    n_h = c(4, 4),
+    n = c(4, 4),
+    y_d = c(10, 4)
+  )
+
+  res <- fiaplyr:::.ps_strata_cov(
+    strata_num,
+    strata_den,
+    targets_num = "y_n",
+    targets_den = "y_d",
+    cov_cols = ".cov_1"
+  )
+
+  expect_equal(res$.cov_1, -34 / 12)
+})

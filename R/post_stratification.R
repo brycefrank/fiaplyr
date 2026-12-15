@@ -180,8 +180,9 @@
 #' Compute stratum-level sample covariance between numerator and denominator variables
 #'
 #' Uses the computational formula for sample covariance within each stratum.
-#' The inner join on PLT_CN is correct: plots absent from one side have zero
-#' values that contribute 0 to the cross-product sum.
+#' Marginal sums are computed separately on each sparse side so plots present
+#' on only one side are not dropped from `sum(y_n)` or `sum(y_d)`; only the
+#' cross-product `sum(y_n * y_d)` uses the sparse inner join on `PLT_CN`.
 #'
 #' Domain variables shared between both sides are joined on (avoiding duplication).
 #' Domain variables unique to one side produce covariances for all combinations
@@ -208,39 +209,72 @@
   shared_domain <- intersect(domain_vars_n, domain_vars_d)
   all_domain_vars <- union(domain_vars_n, domain_vars_d)
 
-  # Suffix denominator targets to avoid column-name collision after joining
+  # 1. Marginal stratum sums from each side independently (preserving plots
+  #    absent from the other side).
+  sum_n_cols <- paste0(".__sum_n_", seq_along(targets_num))
+  sum_n_exprs <- stats::setNames(
+    lapply(targets_num, function(col) {
+      sym_col <- rlang::sym(col)
+      rlang::expr(sum(!!sym_col, na.rm = TRUE))
+    }),
+    sum_n_cols
+  )
+  sum_n_tbl <- strata_data_num %>%
+    dplyr::group_by(dplyr::across(dplyr::all_of(c(
+      "ESTN_UNIT_CN",
+      "STRATUM_CN",
+      "w_h",
+      "n_h",
+      "n",
+      domain_vars_n
+    )))) %>%
+    dplyr::summarise(!!!sum_n_exprs) %>%
+    dplyr::ungroup()
+
+  sum_d_cols <- paste0(".__sum_d_", seq_along(targets_den))
+  sum_d_exprs <- stats::setNames(
+    lapply(targets_den, function(col) {
+      sym_col <- rlang::sym(col)
+      rlang::expr(sum(!!sym_col, na.rm = TRUE))
+    }),
+    sum_d_cols
+  )
+  sum_d_tbl <- strata_data_den %>%
+    dplyr::group_by(dplyr::across(dplyr::all_of(c(
+      "STRATUM_CN",
+      domain_vars_d
+    )))) %>%
+    dplyr::summarise(!!!sum_d_exprs) %>%
+    dplyr::ungroup()
+
+  # 2. Cross-product sums from the sparse inner join (plots absent from one
+  #    side contribute 0 to y_n * y_d).
   targets_den_suf <- paste0(targets_den, ".__den")
   strata_d_slim <- strata_data_den %>%
     dplyr::select(dplyr::all_of(c("PLT_CN", domain_vars_d, targets_den))) %>%
     dplyr::rename_with(~ paste0(.x, ".__den"), dplyr::all_of(targets_den))
 
-  # Inner join: PLT_CN plus any domain variables shared between both sides
-  join_keys <- c("PLT_CN", shared_domain)
   joined <- strata_data_num %>%
-    dplyr::inner_join(strata_d_slim, by = join_keys)
+    dplyr::inner_join(strata_d_slim, by = c("PLT_CN", shared_domain))
 
-  group_cols <- c(
-    "ESTN_UNIT_CN",
-    "STRATUM_CN",
-    "w_h",
-    "n_h",
-    "n",
-    all_domain_vars
-  )
-
-  # Build one summarise expression per (targets_num[i], targets_den[j]) pair.
-  # cov_h = (sum(y_n * y_d) - sum(y_n)*sum(y_d)/n_h) / (n_h*(n_h-1))
+  cross_cols <- paste0(".__cross_", seq_along(cov_cols))
+  cross_exprs <- list()
   cov_exprs <- list()
   k <- 1L
   for (i in seq_along(targets_num)) {
     for (j in seq_along(targets_den)) {
       tn <- rlang::sym(targets_num[i])
       td <- rlang::sym(targets_den_suf[j])
+      cross_sym <- rlang::sym(cross_cols[k])
+      sn_sym <- rlang::sym(sum_n_cols[i])
+      sd_sym <- rlang::sym(sum_d_cols[j])
+
+      cross_exprs[[cross_cols[k]]] <- rlang::expr(sum(!!tn * !!td, na.rm = TRUE))
       cov_exprs[[cov_cols[k]]] <- rlang::expr(
         dplyr::case_when(
           n_h <= 1 ~ 0,
-          TRUE ~ (sum(!!tn * !!td, na.rm = TRUE) -
-            sum(!!tn, na.rm = TRUE) * sum(!!td, na.rm = TRUE) / n_h) /
+          TRUE ~ (dplyr::coalesce(!!cross_sym, 0) -
+            (!!sn_sym) * (!!sd_sym) / n_h) /
             (n_h * (n_h - 1))
         )
       )
@@ -248,10 +282,28 @@
     }
   }
 
-  joined %>%
-    dplyr::group_by(dplyr::across(dplyr::all_of(group_cols))) %>%
-    dplyr::summarise(!!!cov_exprs) %>%
+  cross_tbl <- joined %>%
+    dplyr::group_by(dplyr::across(dplyr::all_of(c(
+      "STRATUM_CN",
+      all_domain_vars
+    )))) %>%
+    dplyr::summarise(!!!cross_exprs) %>%
     dplyr::ungroup()
+
+  sum_n_tbl %>%
+    dplyr::inner_join(sum_d_tbl, by = c("STRATUM_CN", shared_domain)) %>%
+    dplyr::left_join(cross_tbl, by = c("STRATUM_CN", all_domain_vars)) %>%
+    dplyr::transmute(
+      dplyr::across(dplyr::all_of(c(
+        "ESTN_UNIT_CN",
+        "STRATUM_CN",
+        "w_h",
+        "n_h",
+        "n",
+        all_domain_vars
+      ))),
+      !!!cov_exprs
+    )
 }
 
 #' Roll up stratum covariances to estimation unit level

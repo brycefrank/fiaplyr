@@ -11,5 +11,11 @@ Virtual Parent Class for fiaplyr
 
 \describe{
 \item{\code{db}}{A DBIConnection object.}
+
+\item{\code{tables}}{A list of lazy queries for the tables.}
+
+\item{\code{pipeline}}{Pending operations grouped by target table and operation.}
+
+\item{\code{spec}}{The AnalysisSpec used.}
 }}
 

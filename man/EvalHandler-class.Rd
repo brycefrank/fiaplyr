@@ -12,12 +12,6 @@ Class for Evaluation Pipeline
 \describe{
 \item{\code{evalid}}{The evaluation ID (numeric).}
 
-\item{\code{pipeline}}{Pending operations grouped by target table and operation.}
-
-\item{\code{tables}}{A list of lazy queries for the tables.}
-
-\item{\code{spec}}{The AnalysisSpec used.}
-
 \item{\code{internal_cache}}{Environment for caching intermediate results.}
 }}
 
