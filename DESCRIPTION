@@ -25,6 +25,10 @@ Imports:
 Suggests:
     duckdb,
     sf,
+    ggplot2,
+    patchwork,
+    fmesher,
+    INLA,
     testthat (>= 3.0.0),
     rvalidator
 Remotes:
@@ -50,6 +54,7 @@ Collate:
     'PostStratifiedEstimator.R'
     'PostStratifiedRatioEstimator.R'
     'EvalHandler.R'
+    'INLAEstimator.R'
     'coordinates.R'
     'utils.R'
     'explore.R'
